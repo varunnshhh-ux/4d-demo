@@ -41,7 +41,7 @@
       touch-action: none;
     }
 
-    /* Portrait Orientation Lock Overlay */
+    /* Portrait Orientation Lock Overlay (Only active on mobile/tablet touch devices) */
     #portrait-overlay {
       display: none;
       position: fixed;
@@ -57,10 +57,8 @@
       gap: 16px;
     }
 
-    @media (max-width: 900px) and (orientation: portrait) {
-      #portrait-overlay.active {
-        display: flex;
-      }
+    body.is-touch.is-portrait #portrait-overlay.active {
+      display: flex;
     }
 
     .rotate-icon {
@@ -239,7 +237,7 @@
       overflow-x: auto;
     }
 
-    /* Dual-Thumb FPP Controls */
+    /* FPP HUD & Device-Aware Controls */
     #fpp-hud {
       display: none;
       position: fixed;
@@ -248,7 +246,9 @@
       pointer-events: none;
     }
 
+    /* Joystick ONLY visible on Touch Devices (Phone / Tablet) */
     #joystick-zone {
+      display: none;
       position: fixed;
       left: 22px;
       bottom: 68px;
@@ -259,9 +259,12 @@
       border: 1.5px solid rgba(212, 175, 55, 0.45);
       pointer-events: auto;
       touch-action: none;
-      display: flex;
       align-items: center;
       justify-content: center;
+    }
+
+    body.is-touch #joystick-zone {
+      display: flex;
     }
 
     #joystick-stick {
@@ -274,14 +277,24 @@
       pointer-events: none;
     }
 
+    /* Look Zone spans full viewport on Desktop, right side on Touch */
     #look-zone {
       position: fixed;
       top: 64px;
       right: 0;
       bottom: 64px;
-      left: 160px;
+      left: 0;
       pointer-events: auto;
       touch-action: none;
+      cursor: grab;
+    }
+
+    #look-zone:active {
+      cursor: grabbing;
+    }
+
+    body.is-touch #look-zone {
+      left: 160px;
     }
 
     #room-badge {
@@ -295,6 +308,36 @@
       font-size: 12px;
       font-weight: 600;
       color: var(--accent);
+    }
+
+    /* Desktop Keyboard Keycap Guide */
+    #desktop-keys-badge {
+      display: flex;
+      position: fixed;
+      left: 14px;
+      bottom: 66px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      gap: 8px;
+      align-items: center;
+    }
+
+    body.is-touch #desktop-keys-badge {
+      display: none;
+    }
+
+    kbd {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 10px;
     }
 
     /* Modals */
@@ -388,12 +431,12 @@
 </head>
 <body>
 
-  <!-- Mobile Portrait Rotate Prompt -->
+  <!-- Mobile / Tablet Portrait Rotate Prompt -->
   <div id="portrait-overlay" class="active">
     <div class="rotate-icon">📱</div>
     <h2 style="font-size:18px;">Best Viewed in Landscape</h2>
     <p style="font-size:13px; color:var(--muted); max-width:290px;">
-      Rotate your phone sideways for the full-screen 4D property walkthrough &amp; dual-thumb controls.
+      Rotate your device sideways for the full-screen 4D property walkthrough &amp; dual-thumb controls.
     </p>
     <div style="display:flex; gap:10px; margin-top:6px;">
       <button class="btn active" onclick="requestLandscape()">Enter Fullscreen Landscape</button>
@@ -410,13 +453,14 @@
       <div class="brand-dot"></div>
       <div>
         <div class="brand-title" id="hud-project-name">SURYA ENCLAVE</div>
-        <div class="brand-sub" id="hud-project-sub">Tap banner for Builder Info • Double-tap Villa to Enter</div>
+        <div class="brand-sub" id="hud-project-sub">Tap banner for Builder Info • Double-click Villa to Enter</div>
       </div>
     </div>
 
     <div class="action-group">
       <button class="btn" id="mode-btn" onclick="toggleMode()">Enter Villa (FPP)</button>
       <button class="btn" onclick="openAIModal()">AI Map → 4D</button>
+      <button class="btn" id="device-badge" onclick="toggleTouchOverride()" title="Auto-detected device mode">Desktop</button>
       <button class="btn" onclick="toggleFullScreen()">⛶</button>
     </div>
   </div>
@@ -436,15 +480,20 @@
     </div>
   </div>
 
-  <!-- FPP Mode HUD -->
+  <!-- FPP Mode HUD (Adapts automatically to Phone/Tablet vs Desktop) -->
   <div id="fpp-hud">
     <div id="room-badge">Location: Living Hall (Ground Floor)</div>
     <div id="joystick-zone"><div id="joystick-stick"></div></div>
+    <div id="desktop-keys-badge">
+      <span>Move: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></span>
+      <span>•</span>
+      <span>Look: Click &amp; Drag</span>
+    </div>
     <div id="look-zone"></div>
   </div>
 
   <!-- Hint Banner -->
-  <div id="hint-banner">Drag to orbit 360° • Tap Floating Banner for Builder Info • Double-tap Villa to Walk Inside</div>
+  <div id="hint-banner">Drag to orbit 360° • Click Floating Banner for Builder Info • Double-click Villa to Walk Inside</div>
 
   <!-- Quick Room Teleport Bar -->
   <div class="room-bar" id="room-buttons">
@@ -532,10 +581,76 @@
   </script>
 
   <script>
-    // Restore saved API key if present
+    // Automatic Device Detection: Phone vs Tablet vs Desktop
+    let deviceType = 'desktop'; // 'phone' | 'tablet' | 'desktop'
+    let isTouchDevice = false;
+
+    function detectDeviceProfile() {
+      const ua = navigator.userAgent || '';
+      const hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || window.matchMedia('(pointer: coarse)').matches;
+      const minDim = Math.min(window.screen.width, window.screen.height);
+      const isIPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+
+      if (/Mobi|Android.*Mobile|iPhone|iPod/i.test(ua) || (hasTouch && minDim < 600)) {
+        deviceType = 'phone';
+        isTouchDevice = true;
+      } else if (/iPad|Tablet|Android/i.test(ua) || isIPadOS || (hasTouch && minDim >= 600)) {
+        deviceType = 'tablet';
+        isTouchDevice = true;
+      } else {
+        deviceType = 'desktop';
+        isTouchDevice = false;
+      }
+
+      applyDeviceClasses();
+    }
+
+    function applyDeviceClasses() {
+      document.body.classList.toggle('is-touch', isTouchDevice);
+      document.body.classList.toggle('is-portrait', window.innerHeight > window.innerWidth);
+
+      const badge = document.getElementById('device-badge');
+      badge.textContent = deviceType === 'phone' ? '📱 Phone' : deviceType === 'tablet' ? '📲 Tablet' : '🖥️ Desktop';
+
+      const sub = document.getElementById('hud-project-sub');
+      sub.textContent = isTouchDevice
+        ? 'Tap banner for Builder Info • Double-tap Villa to Enter'
+        : 'Click banner for Builder Info • Double-click Villa to Enter';
+
+      updateHintText();
+    }
+
+    // Allows testing touch/joystick mode on desktop if desired
+    function toggleTouchOverride() {
+      isTouchDevice = !isTouchDevice;
+      deviceType = isTouchDevice ? 'phone' : 'desktop';
+      applyDeviceClasses();
+    }
+
+    function updateHintText() {
+      const hint = document.getElementById('hint-banner');
+      if (mode === 'exterior') {
+        hint.textContent = isTouchDevice
+          ? 'Drag to orbit 360° • Tap Floating Banner for Builder Info • Double-tap Villa to Walk Inside'
+          : 'Drag to orbit 360° • Scroll to zoom • Click Floating Banner for Info • Double-click Villa to Enter';
+      } else {
+        hint.textContent = isTouchDevice
+          ? 'Left Thumb: Walk & Climb Stairs • Right Thumb: Look 360°'
+          : 'Use W A S D / Arrow Keys to Walk & Climb Stairs • Click & Drag Mouse to Look 360°';
+      }
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
+      detectDeviceProfile();
       const saved = localStorage.getItem('gemini_4d_key');
       if (saved) document.getElementById('gemini-key-input').value = saved;
+    });
+
+    window.addEventListener('resize', () => {
+      document.body.classList.toggle('is-portrait', window.innerHeight > window.innerWidth);
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
     function saveApiKey(val) {
@@ -651,24 +766,20 @@
       canvas.height = 256;
       const ctx = canvas.getContext('2d');
 
-      // Card background
       ctx.fillStyle = 'rgba(11, 16, 26, 0.92)';
       ctx.beginPath();
       ctx.roundRect(16, 16, 992, 224, 36);
       ctx.fill();
 
-      // Gold border
       ctx.lineWidth = 8;
       ctx.strokeStyle = '#d4af37';
       ctx.stroke();
 
-      // Title
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 68px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(titleText.toUpperCase(), 512, 118);
 
-      // Subtitle badge
       ctx.fillStyle = '#d4af37';
       ctx.font = '600 34px sans-serif';
       ctx.fillText(subText + '  •  TAP FOR BUILDER INFO', 512, 182);
@@ -696,19 +807,18 @@
 
       // Ground Floor Slab
       createBox(14, 0.3, 14, 0, 0.45, 0, matFloor);
-      // Ground Exterior Walls (with front entrance opening)
-      createBox(0.35, 3.8, 14, -6.82, 2.5, 0, matWallExt); // Left
-      createBox(0.35, 3.8, 14, 6.82, 2.5, 0, matWallExt);  // Right
-      createBox(14, 3.8, 0.35, 0, 2.5, -6.82, matWallExt); // Back
-      // Front wall split for main door
+      // Ground Exterior Walls
+      createBox(0.35, 3.8, 14, -6.82, 2.5, 0, matWallExt);
+      createBox(0.35, 3.8, 14, 6.82, 2.5, 0, matWallExt);
+      createBox(14, 3.8, 0.35, 0, 2.5, -6.82, matWallExt);
       createBox(5.2, 3.8, 0.35, -4.4, 2.5, 6.82, matWallExt);
       createBox(5.2, 3.8, 0.35, 4.4, 2.5, 6.82, matWallExt);
-      createBox(3.6, 1.0, 0.35, 0, 3.9, 6.82, matWallAccent); // Entrance header
+      createBox(3.6, 1.0, 0.35, 0, 3.9, 6.82, matWallAccent);
 
-      // Interior Partition Walls (Kitchen & Guest Bedroom)
-      createBox(0.25, 3.8, 6.5, -1.2, 2.5, -3.5, matWallExt); // Divides Kitchen & Bedroom
-      createBox(4.8, 3.8, 0.25, -4.4, 2.5, -0.3, matWallExt); // Kitchen front wall (door gap)
-      createBox(4.8, 3.8, 0.25, 4.4, 2.5, -0.3, matWallExt);  // Bedroom front wall (door gap)
+      // Interior Partition Walls
+      createBox(0.25, 3.8, 6.5, -1.2, 2.5, -3.5, matWallExt);
+      createBox(4.8, 3.8, 0.25, -4.4, 2.5, -0.3, matWallExt);
+      createBox(4.8, 3.8, 0.25, 4.4, 2.5, -0.3, matWallExt);
 
       // Living Room Sofa & Table
       createBox(3.2, 0.75, 1.1, -3.6, 0.95, 3.4, matWallAccent, false);
@@ -720,28 +830,27 @@
       // Guest Bed
       createBox(2.4, 0.65, 2.8, 4.2, 0.9, -4.8, matWood, false);
 
-      // Internal Staircase to 1st Floor
+      // Internal Staircase
       for (let i = 0; i < 10; i++) {
         createBox(1.6, 0.38, 0.55, 5.6, 0.75 + i * 0.38, 4.8 - i * 0.45, matWood, false);
       }
 
-      // First Floor Slab (with stairwell cutout on right)
+      // First Floor Slab
       createBox(11.4, 0.35, 14, -1.3, 4.55, 0, matFloor);
       createBox(2.6, 0.35, 7.2, 5.7, 4.55, -3.4, matFloor);
 
-      // First Floor Master Suite (Back half) & Terrace Balcony (Front half)
+      // First Floor Master Suite & Terrace
       createBox(0.35, 3.6, 8.2, -6.82, 6.5, -2.9, matWallExt);
       createBox(0.35, 3.6, 8.2, 6.82, 6.5, -2.9, matWallExt);
       createBox(14, 3.6, 0.35, 0, 6.5, -6.82, matWallExt);
-      // Balcony Glass Railing & Front Wall with Door
       createBox(5.4, 3.6, 0.35, -4.1, 6.5, 1.1, matWallExt);
       createBox(5.4, 3.6, 0.35, 4.1, 6.5, 1.1, matWallExt);
-      createBox(14, 1.1, 0.15, 0, 5.25, 6.85, matGlass, false); // Glass balcony rail
+      createBox(14, 1.1, 0.15, 0, 5.25, 6.85, matGlass, false);
 
       // Master King Bed
       createBox(2.8, 0.7, 3.0, 0, 5.05, -4.2, matWood, false);
 
-      // Roof Slab & Modern Parapet
+      // Roof Slab & Parapet
       createBox(14.6, 0.4, 8.8, 0, 8.5, -2.8, matWallAccent);
       createBox(14.6, 0.6, 0.3, 0, 8.9, 1.45, matWallExt);
 
@@ -757,7 +866,7 @@
     buildVillaModel();
 
     // Camera & Navigation State
-    let mode = 'exterior'; // 'exterior' or 'fpp'
+    var mode = 'exterior';
     let orbitTheta = 0.65;
     let orbitPhi = 1.08;
     let orbitRadius = 24;
@@ -784,7 +893,7 @@
       mode = 'exterior';
       document.getElementById('fpp-hud').style.display = 'none';
       document.getElementById('mode-btn').textContent = 'Enter Villa (FPP)';
-      document.getElementById('hint-banner').textContent = 'Drag to orbit 360° • Tap Floating Banner for Builder Info • Double-tap Villa to Walk Inside';
+      updateHintText();
       highlightRoomBtn(0);
     }
 
@@ -798,7 +907,7 @@
       document.getElementById('fpp-hud').style.display = 'block';
       document.getElementById('room-badge').textContent = 'Location: ' + r.label;
       document.getElementById('mode-btn').textContent = 'Exit to Exterior';
-      document.getElementById('hint-banner').textContent = 'Left Thumb: Walk & Climb Stairs • Right Thumb: Look 360°';
+      updateHintText();
       const order = ['exterior', 'living', 'kitchen', 'bedroom', 'master', 'terrace'];
       highlightRoomBtn(order.indexOf(key));
     }
@@ -813,7 +922,7 @@
       btns.forEach((b, i) => b.classList.toggle('active', i === idx));
     }
 
-    // Raycaster for Banner Tap & Double-Tap Interior Entry
+    // Raycaster for Banner Tap & Double-Tap/Double-Click Interior Entry
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let lastTapTime = 0;
@@ -827,7 +936,6 @@
       updatePointer(e.clientX, e.clientY);
       raycaster.setFromCamera(pointer, camera);
 
-      // Check Banner Click
       if (bannerMesh) {
         const hitBanner = raycaster.intersectObject(bannerMesh);
         if (hitBanner.length > 0) {
@@ -836,7 +944,6 @@
         }
       }
 
-      // Double-tap detection on building
       const now = Date.now();
       if (now - lastTapTime < 320 && mode === 'exterior') {
         const hitBuilding = raycaster.intersectObjects(buildingMeshes);
@@ -847,7 +954,7 @@
       lastTapTime = now;
     });
 
-    // Exterior Orbit Drag & Pinch Zoom
+    // Exterior Orbit Drag & Scroll Zoom
     let isDraggingOrbit = false;
     let prevX = 0, prevY = 0;
 
@@ -877,7 +984,7 @@
       }
     }, { passive: true });
 
-    // Dual-Thumb FPP Controls (Left Joystick + Right Look Zone)
+    // Touch-Only Virtual Joystick (Left Thumb)
     const joyZone = document.getElementById('joystick-zone');
     const joyStick = document.getElementById('joystick-stick');
     let joyTouchId = null;
@@ -921,7 +1028,7 @@
       player.moveForward = -dy / maxR;
     }
 
-    // Right Thumb Look Zone
+    // Look Zone (Right Thumb on Mobile/Tablet, Full-Screen Drag on Desktop)
     const lookZone = document.getElementById('look-zone');
     let lookTouchId = null;
     let lookPrevX = 0, lookPrevY = 0;
@@ -971,18 +1078,17 @@
       const nextX = player.pos.x + (-sinY * fwd + cosY * str) * speed;
       const nextZ = player.pos.z + (-cosY * fwd - sinY * str) * speed;
 
-      // Exterior Plot Boundary Collision
       player.pos.x = Math.max(-6.2, Math.min(6.2, nextX));
       player.pos.z = Math.max(-6.2, Math.min(6.3, nextZ));
 
-      // Staircase Elevation Logic (x > 4.6, z between 0.3 and 5.0)
+      // Staircase Elevation Logic
       if (player.pos.x > 4.5 && player.pos.z >= 0.2 && player.pos.z <= 5.2) {
         const t = Math.max(0, Math.min(1, (5.0 - player.pos.z) / 4.6));
         player.pos.y = 2.25 + t * 4.1;
       } else if (player.pos.y > 4.3) {
-        player.pos.y = 6.35; // 1st Floor eye level
+        player.pos.y = 6.35;
       } else {
-        player.pos.y = 2.25; // Ground Floor eye level
+        player.pos.y = 2.25;
       }
 
       // Dynamic Room Label Update
@@ -1007,20 +1113,17 @@
       const h12 = h > 12 ? h - 12 : h;
       document.getElementById('time-display').textContent = `${h12}:${m} ${ampm}`;
 
-      // Sun arc calculation
-      const progress = (hour - 6) / 16; // 0 (6AM) to 1 (10PM)
+      const progress = (hour - 6) / 16;
       const angle = progress * Math.PI;
       sunLight.position.set(Math.cos(angle) * -32, Math.sin(angle) * 34 - 2, 16);
 
       if (hour >= 19.5 || hour <= 6.5) {
-        // Night
         scene.background.setHex(0x0b1220);
         scene.fog.color.setHex(0x0b1220);
         sunLight.intensity = 0.15;
         hemiLight.intensity = 0.25;
         interiorLights.forEach(l => l.intensity = 2.2);
       } else if (hour >= 17 || hour <= 8) {
-        // Golden Hour / Morning
         scene.background.setHex(0xd97742);
         scene.fog.color.setHex(0xd97742);
         sunLight.color.setHex(0xff9e5e);
@@ -1028,7 +1131,6 @@
         hemiLight.intensity = 0.55;
         interiorLights.forEach(l => l.intensity = 1.1);
       } else {
-        // Bright Daylight
         scene.background.setHex(0x87b5e6);
         scene.fog.color.setHex(0x87b5e6);
         sunLight.color.setHex(0xfff4d6);
@@ -1045,7 +1147,7 @@
       updateTimeOfDay(hour);
     }
 
-    // Builder & AI Modals
+    // Modals
     function openBuilderModal() { document.getElementById('builder-modal').classList.add('open'); }
     function closeBuilderModal() { document.getElementById('builder-modal').classList.remove('open'); }
     function openAIModal() { document.getElementById('ai-modal').classList.add('open'); }
@@ -1124,13 +1226,6 @@
       }
     }
 
-    // Resize Handler
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
     // Main Render Loop
     const clock = new THREE.Clock();
     function animate() {
@@ -1153,7 +1248,6 @@
         camera.lookAt(lookTarget);
       }
 
-      // Billboard Banner always faces camera
       if (bannerMesh) {
         bannerMesh.lookAt(camera.position);
       }
